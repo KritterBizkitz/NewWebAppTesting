@@ -5,10 +5,11 @@ import { BibleView } from './components/BibleView';
 import { SideView } from './components/SideView';
 import { NavBar } from './components/NavBar';
 import { LoginModal } from './components/LoginModal';
-import { Book, Verse, StudyResource, ReadingPlan } from './types';
+import { Book, Verse, StudyResource, ReadingPlan, Chapter } from './types';
 
 const StudiesView: React.FC<{ resources: StudyResource[] }> = ({ resources }) => {
     const bibleStudies = resources.filter(r => r.category === 'bible-study');
+    // FIX: This comparison was unintentional because of a typo. It should be 'sermon'.
     const sermonNotes = resources.filter(r => r.category === 'sermon');
 
     const ResourceCard: React.FC<{ resource: StudyResource }> = ({ resource }) => (
@@ -83,10 +84,42 @@ const App: React.FC = () => {
         if (!response.ok) {
             throw new Error(`Could not fetch ${fileName}.json`);
         }
-        const data: Book = await response.json();
-        setActiveBook(data);
+        const rawData = await response.json();
+
+        // Transform the user-provided format: { "Book Name": { "1": { "1": "text..." } } }
+        // into the app's expected format.
+        const bookNameFromFile = Object.keys(rawData)[0];
+        const chaptersData = rawData[bookNameFromFile];
+
+        if (!chaptersData) {
+            throw new Error(`Invalid JSON structure in ${fileName}.json. Expected a root key with the book name.`);
+        }
+
+        const transformedChapters: Chapter[] = Object.entries(chaptersData)
+          .map(([chapterNumStr, versesData]) => {
+            const chapterNumber = parseInt(chapterNumStr, 10);
+            const verses: Verse[] = Object.entries(versesData as object).map(([verseNumStr, verseText]) => ({
+              verse: parseInt(verseNumStr, 10),
+              text: verseText as string,
+            }));
+            verses.sort((a, b) => a.verse - b.verse); // Sort verses numerically
+            return {
+              chapter: chapterNumber,
+              verses: verses,
+            };
+        });
+
+        transformedChapters.sort((a, b) => a.chapter - b.chapter); // Sort chapters numerically
+
+        const transformedBook: Book = {
+          book: bookNameFromFile,
+          chapters: transformedChapters,
+        };
+        
+        setActiveBook(transformedBook);
+        
       } catch (error) {
-        console.error("Failed to load book data:", error);
+        console.error("Failed to load or parse book data:", error);
         setActiveBook(null);
       } finally {
         setIsLoadingBook(false);
@@ -159,7 +192,7 @@ const App: React.FC = () => {
                          />
                       ) : (
                         <div className="absolute inset-0 flex items-center justify-center bg-apostolic-blue-900 z-10">
-                           <p className="text-red-400 text-xl text-center p-4">Failed to load {activeBookName}.<br/>Please ensure the file exists at /public/data/bible/{activeBookName.toLowerCase().replace(/\s+/g, '-')}.json</p>
+                           <p className="text-red-400 text-xl text-center p-4">Failed to load {activeBookName}.<br/>Please ensure the file exists and is correctly formatted at /public/data/bible/{activeBookName.toLowerCase().replace(/\s+/g, '-')}.json</p>
                          </div>
                       )}
                     </div>
